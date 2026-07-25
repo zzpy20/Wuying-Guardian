@@ -1,0 +1,108 @@
+#!/bin/zsh
+set -euo pipefail
+
+STATE_DIR="$HOME/Library/Application Support/WuyingGuardian"
+PAUSE_FILE="$STATE_DIR/pause-until"
+TRIGGER_FILE="$STATE_DIR/quit-triggered"
+
+mkdir -p "$STATE_DIR"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  wuying-guardian-control status
+  wuying-guardian-control pause 30m
+  wuying-guardian-control pause 2h
+  wuying-guardian-control pause today
+  wuying-guardian-control resume
+  wuying-guardian-control quit-now
+  wuying-guardian-control log
+EOF
+}
+
+human_time() {
+  /bin/date -r "$1" '+%Y-%m-%d %H:%M:%S'
+}
+
+cmd="${1:-status}"
+
+case "$cmd" in
+  status)
+    now="$(/bin/date +%s)"
+    if [[ -f "$PAUSE_FILE" ]]; then
+      until="$(/bin/cat "$PAUSE_FILE" 2>/dev/null || true)"
+      if [[ "$until" =~ ^[0-9]+$ ]] && (( now < until )); then
+        echo "Paused until: $(human_time "$until")"
+      else
+        echo "Monitoring: active"
+      fi
+    else
+      echo "Monitoring: active"
+    fi
+
+    idle_ns=$(
+      /usr/sbin/ioreg -r -c IOHIDSystem -d 1 2>/dev/null |
+      /usr/bin/sed -n 's/.*"HIDIdleTime" = \([0-9][0-9]*\).*/\1/p' |
+      /usr/bin/head -n 1
+    )
+
+    if [[ -n "$idle_ns" ]]; then
+      idle=$(( idle_ns / 1000000000 ))
+      printf 'Current Mac idle: %dm %ds\n' $((idle / 60)) $((idle % 60))
+    else
+      echo "Current Mac idle: unavailable"
+    fi
+
+    running=$(
+      /usr/bin/osascript -e 'application id "com.aliyun.wuying.osx" is running' 2>/dev/null || true
+    )
+    echo "Wuying client running: ${running:-unknown}"
+    ;;
+
+  pause)
+    duration="${2:-}"
+    now="$(/bin/date +%s)"
+
+    case "$duration" in
+      *m)
+        amount="${duration%m}"
+        [[ "$amount" =~ ^[0-9]+$ ]] || { usage; exit 2; }
+        until=$(( now + amount * 60 ))
+        ;;
+      *h)
+        amount="${duration%h}"
+        [[ "$amount" =~ ^[0-9]+$ ]] || { usage; exit 2; }
+        until=$(( now + amount * 3600 ))
+        ;;
+      today)
+        until="$(/bin/date -v+1d -v0H -v0M -v0S +%s)"
+        ;;
+      *)
+        usage
+        exit 2
+        ;;
+    esac
+
+    echo "$until" > "$PAUSE_FILE"
+    /bin/rm -f "$TRIGGER_FILE"
+    echo "Paused until: $(human_time "$until")"
+    ;;
+
+  resume)
+    /bin/rm -f "$PAUSE_FILE" "$TRIGGER_FILE"
+    echo "Monitoring resumed."
+    ;;
+
+  quit-now)
+    /usr/bin/osascript -e 'tell application id "com.aliyun.wuying.osx" to quit'
+    ;;
+
+  log)
+    /usr/bin/tail -n 50 "$HOME/Library/Logs/WuyingGuardian.log"
+    ;;
+
+  *)
+    usage
+    exit 2
+    ;;
+esac
