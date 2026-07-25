@@ -104,3 +104,7 @@ broke the "quit once per idle period" guard).
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list of fixes made while
 hardening this script.
+
+## License
+
+[MIT](LICENSE)
